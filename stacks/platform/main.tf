@@ -59,12 +59,13 @@ resource "kubernetes_resource_quota_v1" "this" {
     namespace = kubernetes_namespace_v1.this[each.key].metadata[0].name
   }
 
+  # Requests only: Autopilot bills what pods request, so that is what the quota caps. A limits.*
+  # entry would force every container to declare that limit (pods without it are rejected at
+  # creation: "must specify limits.cpu"), and apps usually leave the CPU limit out on purpose.
   spec {
     hard = {
       "requests.cpu"    = each.value.quota_cpu
       "requests.memory" = each.value.quota_memory
-      "limits.cpu"      = each.value.quota_cpu
-      "limits.memory"   = each.value.quota_memory
     }
   }
 }
