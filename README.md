@@ -12,6 +12,12 @@ service accounts this repository gives them.
 
 `optin-backend` is the first application.
 
+**Status:** dev is applied and running `optin-backend` end to end (GitHub Actions → Artifact
+Registry → GKE → Firestore). Prod is defined but not applied yet.
+
+Built with Terraform ≥ 1.9 (CI runs 1.17.2), Google provider 7.x, GKE Autopilot, Workload Identity
+Federation for GitHub Actions, and Kustomize-based app deployments.
+
 ## The settings: eight YAML files per environment
 
 ```
@@ -93,7 +99,7 @@ defaults and validates cross-file references (e.g. `firestore/payments` must exi
 | `foundation` | APIs, WIF pool + provider, VPC (+ NAT, + PSA when Cloud SQL exists), GKE, static ingress IPs, DNS zone | project, network, kubernetes, databases (Cloud SQL presence) |
 | `components` | Firestore databases + indexes, Cloud SQL instances + one database/user/password secret per listed database, Spanner trial, BigQuery dataset, topics, secrets, registries | databases, messages, secrets, registries |
 | `identities` | every GSA, their WIF / Workload Identity bindings, every IAM grant | service_accounts (+ components' outputs) |
-| `platform` | namespaces + quotas, KSAs annotated with their GSA, `app-deployer` Role/RoleBinding, ExternalDNS | kubernetes, network, identities' outputs |
+| `platform` | namespaces + quotas (on requests, which is what Autopilot bills), KSAs annotated with their GSA, `app-deployer` Role/RoleBinding, ExternalDNS | kubernetes, network, identities' outputs |
 
 Each stack has its own state (`gs://<project_id>-tfstate/<stack>`), so a mistake in one can't
 destroy another, and IAM changes show up alone in their plan.
@@ -112,7 +118,7 @@ stacks/
   foundation/  components/  identities/  platform/
 scripts/
   bootstrap.sh   one-time: base APIs + state bucket (+ budget alert)
-  tf.sh          scripts/tf.sh <env> <stack> <plan|apply|destroy|output>
+  tf.sh          scripts/tf.sh <env> <stack> <plan|apply|destroy|output|import|state|force-unlock>
   env.sh         start | stop | status: every app and every Cloud SQL instance
 .github/workflows/
   ci.yaml        fmt, validate, yamllint on every push; plan of the 4 stacks on PRs
@@ -178,19 +184,27 @@ gcloud components install gke-gcloud-auth-plugin
 **1. Project and billing.** Check the project id (`gcloud projects list`). If it isn't exactly
 `registry-institution-dev`, change `project_id` in `envs/dev/project.yaml`.
 
+The project must be linked to an **open** billing account (`gcloud billing accounts list`,
+`gcloud billing projects link`): GKE, Artifact Registry, Secret Manager and Pub/Sub refuse to run
+without one, even inside the free tier.
+
 **2. Log in** (your user is the identity of the first apply)
 
 ```bash
 gcloud auth login
 gcloud auth application-default login
+gcloud auth application-default set-quota-project registry-institution-dev
 ```
 
-**3. Bootstrap** (state bucket, base APIs, budget alert)
+**3. Bootstrap** (state bucket, base APIs, optional budget alert)
 
 ```bash
-BILLING_ACCOUNT=XXXXXX-XXXXXX-XXXXXX BUDGET_AMOUNT=50 \
+BILLING_ACCOUNT=<billing-account-id> BUDGET_AMOUNT=<amount> \
   ./scripts/bootstrap.sh registry-institution-dev us-central1
 ```
+
+`BUDGET_AMOUNT` is in the billing account's own currency (e.g. BRL for an account created in
+Brazil); the script reads it from the account. Without `BILLING_ACCOUNT` no budget is created.
 
 **4. Review the eight files** in `envs/dev/` (at least `project.yaml` `github.owner`).
 
@@ -220,6 +234,11 @@ Commit the generated `stacks/*/.terraform.lock.hcl` files.
 | IaC | `prod-plan` | none (plans PRs into `main`) | same values as `prod` |
 | IaC | `prod` | Required reviewers · branch `main` | `./scripts/tf.sh prod identities output github_variables_iac_repo` |
 | app | `dev` / `prod` | prod: reviewers · branch `main` | `./scripts/tf.sh <env> identities output -json github_variables \| jq '."<app>-ci"'` |
+
+Upload the variables with `gh variable set -R <owner>/<repo> --env <env> -f <file>` (one
+`KEY=value` per line). None of them is a credential: GitHub authenticates through Workload
+Identity Federation, so no service account key exists. Required reviewers on an environment are
+available only for **public** repositories on GitHub Free, Pro and Team plans.
 
 ## How IaC changes are applied (no Atlantis)
 
@@ -283,6 +302,18 @@ Prod is the project `registry-institution-prd` (project ids can't be renamed; th
 2. Run steps 2–5 with `prod`, then create the `prod-plan` and `prod` environments.
 3. Uncomment the prod CI account under `external_readers` in `envs/dev/registries.yaml` and merge
    to `develop`, so the app's CD can promote the dev image to prod.
+
+## Issues met while building dev (and their fixes)
+
+| Symptom | Cause | Fix |
+|---|---|---|
+| New billing account shows as closed | Payment profile not verified | Fix it in Google Payments, then reopen the account |
+| `budgets create`: `INVALID_ARGUMENT` | Budget currency ≠ billing account currency | `bootstrap.sh` now uses the account's currency |
+| Environment with required reviewers: HTTP 422 | Private repo on a Free/Pro/Team plan | Make the repo public (no credentials live in Git) |
+| App deploy: config map `forbidden` in namespace `default` | Overlay without `namespace:`, so generated objects had none | `namespace:` in each app overlay |
+| CI push: `cannot update tag … tag immutability` | Same commit built twice (it reached `main` and `develop`) | CI reuses the image already published for a commit |
+| Rollout: `0 out of 1 new replicas` | Quota on `limits.cpu`; the app sets no CPU limit | Quotas cap requests only |
+| First pod start: `driver … secrets-store-gke … not found`, probe `connection refused` | New Autopilot node still registering the CSI driver; JVM still starting | None: transient, the kubelet retries |
 
 ## Security notes (training defaults to revisit for a real fintech)
 
