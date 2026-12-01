@@ -50,3 +50,9 @@ variable "labels" {
   type    = map(string)
   default = {}
 }
+
+variable "monitoring_components" {
+  description = "Cloud Monitoring packages. SYSTEM_COMPONENTS is free; the others (POD, DEPLOYMENT, STORAGE, HPA, JOBSET, CADVISOR, KUBELET...) are billed per sample."
+  type        = list(string)
+  default     = ["SYSTEM_COMPONENTS"]
+}

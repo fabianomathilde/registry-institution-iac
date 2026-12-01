@@ -46,6 +46,19 @@ resource "google_container_cluster" "this" {
     enabled = true
   }
 
+  # Metrics sent to Cloud Monitoring. System metrics (CPU, memory, restarts of pods and nodes) are
+  # free and can't be turned off in Autopilot. Everything else is billed per sample ingested:
+  # Autopilot turns on the kube state packages (pods, deployments, storage, HPA, JobSet...) by
+  # default, and they were the main Cloud Monitoring cost of an idle dev cluster. Keep only the
+  # free system metrics; add packages back here when a dashboard really needs them.
+  # Managed Prometheus stays on: it costs nothing until a PodMonitoring asks it to scrape an app.
+  monitoring_config {
+    enable_components = var.monitoring_components
+    managed_prometheus {
+      enabled = true
+    }
+  }
+
   # Weekend maintenance window (UTC), so upgrades don't land in the middle of a work session.
   maintenance_policy {
     recurring_window {
