@@ -116,6 +116,14 @@ resource "kubernetes_role_v1" "app_deployer" {
     verbs      = ["get", "list"]
   }
 
+  # kubectl port-forward, used by the app's CD smoke test (the cluster has no public endpoint).
+  # "get" covers the WebSocket upgrade that recent kubectl versions use, "create" the SPDY POST.
+  rule {
+    api_groups = [""]
+    resources  = ["pods/portforward"]
+    verbs      = ["get", "create"]
+  }
+
   # GKE Ingress extras and the Secret Manager CSI mapping used by the app manifests.
   rule {
     api_groups = ["networking.gke.io", "cloud.google.com", "secrets-store.csi.x-k8s.io"]
