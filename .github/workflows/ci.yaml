@@ -48,7 +48,11 @@ jobs:
           yamllint -s envs/
 
   plan:
-    if: github.event_name == 'pull_request'
+    # The prod plan needs prod applied first (its WIF provider and sa-terraform-ci). Until then the
+    # repository variable PROD_ENABLED is unset and PRs into main skip it.
+    if: >-
+      github.event_name == 'pull_request' &&
+      (github.base_ref != 'main' || vars.PROD_ENABLED == 'true')
     needs: validate
     runs-on: ubuntu-latest
     environment: ${{ github.base_ref == 'main' && 'prod-plan' || 'dev' }}

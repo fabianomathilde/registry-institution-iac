@@ -46,11 +46,20 @@ jobs:
           else
             ENV=dev
           fi
+          # Prod is defined but not applied yet: without its WIF provider and sa-terraform-ci the
+          # prod environments have no variables and auth fails. Set the repository variable
+          # PROD_ENABLED=true once prod has had its first apply from a workstation (README, Prod).
+          if [[ "$ENV" == "prod" && "${{ vars.PROD_ENABLED }}" != "true" ]]; then
+            echo "::notice::prod is not enabled (repository variable PROD_ENABLED != true): nothing to apply"
+            echo "env=" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
           echo "env=$ENV" >> "$GITHUB_OUTPUT"
           if [[ "$ENV" == "prod" ]]; then echo "plan_env=prod-plan"; else echo "plan_env=$ENV"; fi >> "$GITHUB_OUTPUT"
 
   plan:
     needs: target
+    if: needs.target.outputs.env != ''
     runs-on: ubuntu-latest
     environment: ${{ needs.target.outputs.plan_env }}
     env:
@@ -79,6 +88,7 @@ jobs:
 
   apply:
     needs: [target, plan]
+    if: needs.target.outputs.env != ''
     runs-on: ubuntu-latest
     environment: ${{ needs.target.outputs.env }}
     concurrency: terraform-${{ needs.target.outputs.env }}
